@@ -55,8 +55,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: ${{ needs.detect.outputs.project_dir }}/desktop/package-lock.json
       - name: Install dependencies
         working-directory: ${{ needs.detect.outputs.project_dir }}/desktop
         run: npm install
@@ -121,8 +119,6 @@ jobs:
       - name: Build TV APK
         working-directory: ${{ needs.detect.outputs.project_dir }}
         env:
-          ANDROID_HOME: ${{ env.ANDROID_HOME }}
-          ANDROID_SDK_ROOT: ${{ env.ANDROID_HOME }}
           OUTPUT_DIR: ${{ github.workspace }}/tv-output
         run: |
           mkdir -p "$OUTPUT_DIR"
