@@ -1,1 +1,78 @@
-The requested file reference is not currently visible. Use files.search or files.list to rediscover the file, then retry with a returned ref_id or file_id.
+name: Trelisq builds
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    outputs:
+      desktop: ${{ steps.check.outputs.desktop }}
+      tv: ${{ steps.check.outputs.tv }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: check
+        shell: bash
+        run: |
+          if [ -f desktop/package.json ]; then echo "desktop=true" >> "$GITHUB_OUTPUT"; else echo "desktop=false" >> "$GITHUB_OUTPUT"; fi
+          if [ -d android-tv ] || [ -d android ]; then echo "tv=true" >> "$GITHUB_OUTPUT"; else echo "tv=false" >> "$GITHUB_OUTPUT"; fi
+  windows:
+    needs: detect
+    if: needs.detect.outputs.desktop == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - working-directory: desktop
+        run: npm install
+      - working-directory: desktop
+        run: npm run dist:win
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trelisq-windows
+          path: desktop/dist/*
+          if-no-files-found: error
+  ubuntu:
+    needs: detect
+    if: needs.detect.outputs.desktop == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: sudo apt-get update && sudo apt-get install -y fakeroot dpkg
+      - working-directory: desktop
+        run: npm install
+      - working-directory: desktop
+        run: npm run dist:linux
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trelisq-ubuntu
+          path: desktop/dist/*
+          if-no-files-found: error
+  android-tv:
+    needs: detect
+    if: needs.detect.outputs.tv == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+      - run: yes | sdkmanager --licenses
+      - run: sdkmanager "platforms;android-35" "build-tools;36.0.0"
+      - run: bash build-tv.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trelisq-android-tv
+          path: dist/*.apk
+          if-no-files-found: error
