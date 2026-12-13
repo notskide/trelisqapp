@@ -1,0 +1,148 @@
+name: Cross-platform builds
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  detect:
+    name: Detect available project sources
+    runs-on: ubuntu-latest
+    outputs:
+      project_dir: ${{ steps.detect.outputs.project_dir }}
+      desktop: ${{ steps.detect.outputs.desktop }}
+      tv: ${{ steps.detect.outputs.tv }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: detect
+        shell: bash
+        run: |
+          if [ -f desktop/package.json ]; then
+            root="."
+          elif [ -f trelisq-crossplatform/desktop/package.json ]; then
+            root="trelisq-crossplatform"
+          else
+            root="."
+          fi
+          echo "project_dir=$root" >> "$GITHUB_OUTPUT"
+          if [ -f "$root/desktop/package.json" ] && [ -f "$root/desktop/main.cjs" ]; then
+            echo "desktop=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "desktop=false" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -f "$root/build-tv.sh" ]; then
+            echo "tv=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "tv=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "Detected project directory: $root"
+          echo "Desktop source: $( [ -f "$root/desktop/package.json" ] && echo present || echo missing )"
+          echo "Android TV source: $( [ -f "$root/build-tv.sh" ] && echo present || echo missing )"
+
+  windows:
+    name: Windows installer
+    needs: detect
+    if: needs.detect.outputs.desktop == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ${{ needs.detect.outputs.project_dir }}/desktop/package-lock.json
+      - name: Install dependencies
+        working-directory: ${{ needs.detect.outputs.project_dir }}/desktop
+        run: npm install
+      - name: Build Windows installer and ZIP
+        working-directory: ${{ needs.detect.outputs.project_dir }}/desktop
+        run: npm run dist:win
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trelisq-windows
+          path: ${{ needs.detect.outputs.project_dir }}/desktop/dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+  ubuntu:
+    name: Ubuntu packages
+    needs: detect
+    if: needs.detect.outputs.desktop == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ${{ needs.detect.outputs.project_dir }}/desktop/package-lock.json
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fakeroot dpkg
+      - name: Install dependencies
+        working-directory: ${{ needs.detect.outputs.project_dir }}/desktop
+        run: npm install
+      - name: Build DEB and AppImage
+        working-directory: ${{ needs.detect.outputs.project_dir }}/desktop
+        run: npm run dist:linux
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trelisq-ubuntu
+          path: ${{ needs.detect.outputs.project_dir }}/desktop/dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+  android-tv:
+    name: Android TV APK
+    needs: detect
+    if: needs.detect.outputs.tv == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK packages
+        run: |
+          yes | sdkmanager --licenses
+          sdkmanager "platforms;android-35" "build-tools;36.0.0"
+      - name: Build TV APK
+        working-directory: ${{ needs.detect.outputs.project_dir }}
+        env:
+          ANDROID_HOME: ${{ env.ANDROID_HOME }}
+          ANDROID_SDK_ROOT: ${{ env.ANDROID_HOME }}
+          OUTPUT_DIR: ${{ github.workspace }}/tv-output
+        run: |
+          mkdir -p "$OUTPUT_DIR"
+          bash build-tv.sh tv
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trelisq-android-tv
+          path: tv-output/*
+          if-no-files-found: error
+          retention-days: 14
+
+  source-status:
+    name: Source availability
+    needs: detect
+    if: needs.detect.outputs.desktop != 'true' || needs.detect.outputs.tv != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Explain missing sources
+        run: |
+          echo "The workflow is installed, but the repository does not yet contain all build sources."
+          echo "Desktop build needs desktop/package.json and desktop/main.cjs."
+          echo "Android TV build needs build-tv.sh."
+          echo "Add the extracted project files to the repository and push again; the platform jobs will then run."
