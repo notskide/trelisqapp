@@ -12,7 +12,7 @@ permissions:
 
 jobs:
   detect:
-    name: Detect available project sources
+    name: Detect project sources
     runs-on: ubuntu-latest
     outputs:
       project_dir: ${{ steps.detect.outputs.project_dir }}
@@ -20,6 +20,12 @@ jobs:
       tv: ${{ steps.detect.outputs.tv }}
     steps:
       - uses: actions/checkout@v4
+      - name: Extract uploaded source archive when present
+        shell: bash
+        run: |
+          if [ -f trelisq-crossplatform.zip ]; then
+            unzip -oq trelisq-crossplatform.zip
+          fi
       - id: detect
         shell: bash
         run: |
@@ -31,7 +37,7 @@ jobs:
             root="."
           fi
           echo "project_dir=$root" >> "$GITHUB_OUTPUT"
-          if [ -f "$root/desktop/package.json" ] && [ -f "$root/desktop/main.cjs" ]; then
+          if [ -f "$root/desktop/package.json" ] && [ -f "$root/desktop/main.cjs" ] && [ -f "$root/desktop/renderer.js" ]; then
             echo "desktop=true" >> "$GITHUB_OUTPUT"
           else
             echo "desktop=false" >> "$GITHUB_OUTPUT"
@@ -41,9 +47,9 @@ jobs:
           else
             echo "tv=false" >> "$GITHUB_OUTPUT"
           fi
-          echo "Detected project directory: $root"
-          echo "Desktop source: $( [ -f "$root/desktop/package.json" ] && echo present || echo missing )"
-          echo "Android TV source: $( [ -f "$root/build-tv.sh" ] && echo present || echo missing )"
+          echo "Project directory: $root"
+          echo "Desktop source: $([ -f "$root/desktop/package.json" ] && echo present || echo missing)"
+          echo "Android TV source: $([ -f "$root/build-tv.sh" ] && echo present || echo missing)"
 
   windows:
     name: Windows installer
@@ -52,6 +58,12 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Extract uploaded source archive when present
+        shell: pwsh
+        run: |
+          if (Test-Path "trelisq-crossplatform.zip") {
+            Expand-Archive -Path "trelisq-crossplatform.zip" -DestinationPath "." -Force
+          }
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -75,11 +87,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Extract uploaded source archive when present
+        run: |
+          if [ -f trelisq-crossplatform.zip ]; then
+            unzip -oq trelisq-crossplatform.zip
+          fi
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: ${{ needs.detect.outputs.project_dir }}/desktop/package-lock.json
       - name: Install system dependencies
         run: |
           sudo apt-get update
@@ -104,13 +119,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Extract uploaded source archive when present
+        run: |
+          if [ -f trelisq-crossplatform.zip ]; then
+            unzip -oq trelisq-crossplatform.zip
+          fi
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '9.6.0'
       - uses: android-actions/setup-android@v3
       - name: Install Android SDK packages
         run: |
@@ -118,15 +135,13 @@ jobs:
           sdkmanager "platforms;android-35" "build-tools;36.0.0"
       - name: Build TV APK
         working-directory: ${{ needs.detect.outputs.project_dir }}
-        env:
-          OUTPUT_DIR: ${{ github.workspace }}/tv-output
         run: |
-          mkdir -p "$OUTPUT_DIR"
+          mkdir -p tv-output
           bash build-tv.sh tv
       - uses: actions/upload-artifact@v4
         with:
           name: trelisq-android-tv
-          path: tv-output/*
+          path: ${{ needs.detect.outputs.project_dir }}/tv-output/*
           if-no-files-found: error
           retention-days: 14
 
@@ -138,7 +153,6 @@ jobs:
     steps:
       - name: Explain missing sources
         run: |
-          echo "The workflow is installed, but the repository does not yet contain all build sources."
-          echo "Desktop build needs desktop/package.json and desktop/main.cjs."
-          echo "Android TV build needs build-tv.sh."
-          echo "Add the extracted project files to the repository and push again; the platform jobs will then run."
+          echo "Build sources are missing from this repository."
+          echo "Commit the extracted desktop/ and build-tv.sh files, or add trelisq-crossplatform.zip to the repository root."
+          echo "The platform jobs will run automatically once the sources are present."
